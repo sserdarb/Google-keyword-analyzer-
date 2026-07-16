@@ -1,0 +1,27 @@
+services:
+  keyword-analyzer:
+    build:
+      context: .
+      args:
+        GEMINI_API_KEY: ${GEMINI_API_KEY}
+    image: ppg-keyword-analyzer:local
+    container_name: ppg-keyword-analyzer
+    restart: always
+    networks: [coolify]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=coolify"
+      - "traefik.http.routers.ppgkeywords.rule=Host(`keywords.161.97.132.250.sslip.io`)"
+      - "traefik.http.routers.ppgkeywords.entrypoints=https"
+      - "traefik.http.routers.ppgkeywords.tls=true"
+      - "traefik.http.routers.ppgkeywords.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.ppgkeywords-toolbox.rule=Host(`ppg.pmapartner.com`) && PathPrefix(`/toolbox/keyword-analyzer`)"
+      - "traefik.http.routers.ppgkeywords-toolbox.entrypoints=https"
+      - "traefik.http.routers.ppgkeywords-toolbox.tls=true"
+      - "traefik.http.routers.ppgkeywords-toolbox.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.ppgkeywords-toolbox.service=ppgkeywords"
+      - "traefik.http.services.ppgkeywords.loadbalancer.server.port=80"
+
+networks:
+  coolify:
+    external: true

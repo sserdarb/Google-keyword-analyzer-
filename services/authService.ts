@@ -28,6 +28,28 @@ const saveUsers = (users: (User & { passwordHash: string })[]): void => {
 
 // --- Session Management ---
 
+// Validates the shared PPG toolbox-auth SSO session (set by the PPG panel's
+// SSO redirect) and mirrors it into sessionStorage via createSession, so the
+// existing synchronous getCurrentUser() keeps working for the rest of the
+// app. Call this once on app mount; it is the ONLY real login path now.
+export const checkSsoSession = async (): Promise<User | null> => {
+    try {
+        const res = await fetch('/toolbox/auth/me', { credentials: 'include' });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const user: User = {
+            id: `sso_${data.email}`,
+            email: data.email,
+            phone: '',
+            status: 'approved',
+        };
+        createSession(user);
+        return user;
+    } catch {
+        return null;
+    }
+};
+
 export const getCurrentUser = (): User | null => {
     try {
         const session = sessionStorage.getItem(SESSION_KEY);
@@ -99,13 +121,11 @@ export const login = async (email: string, pass: string): Promise<User | string>
     const user = users.find(u => u.email === normalizedEmail);
     const passwordHash = `hashed_${pass}`;
 
-    // Special case for the admin user
-    if (normalizedEmail === 'sserdarb@gmail.com' && pass === (localStorage.getItem('adminPassword') || 'Tuba@2015Tuana')) {
-        const adminUser: User = { id: 'admin', email: 'sserdarb@gmail.com', phone: '', status: 'approved' };
-        createSession(adminUser);
-        return adminUser;
-    }
-
+    // Local password login is disabled — real admin/user access now comes
+    // through the shared PPG toolbox-auth SSO session (see checkSsoSession
+    // below), reached only via the PPG Toolbox panel. The hardcoded admin
+    // bypass that used to live here shipped a live password in client-side
+    // JS and has been removed.
     if (user && user.passwordHash === passwordHash) {
         if (user.status === 'pending') {
             return 'accountPending';
