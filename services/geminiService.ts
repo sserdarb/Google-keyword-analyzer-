@@ -56,17 +56,58 @@ const parseJsonResponse = <T>(responseText: string | undefined): T | null => {
     }
 };
 
+// Kota koruması: aynı anda en fazla 2 Gemini çağrısı (rapor adımları paralel
+// tetiklendiğinde dakikalık kota patlamasın). 429'da Google'ın bildirdiği
+// bekleme süresine uyulur.
+const AZAMI_ESZAMANLI = 2;
+let etkinCagri = 0;
+const bekleyenler: Array<() => void> = [];
+const sinirli = async <T>(is: () => Promise<T>): Promise<T> => {
+    if (etkinCagri >= AZAMI_ESZAMANLI) {
+        await new Promise<void>(coz => bekleyenler.push(coz));
+    }
+    etkinCagri++;
+    try {
+        return await is();
+    } finally {
+        etkinCagri--;
+        const sonraki = bekleyenler.shift();
+        if (sonraki) sonraki();
+    }
+};
+const kotaHatasi = (e: unknown): boolean => {
+    const m = String(e);
+    return m.includes('429') || m.includes('RESOURCE_EXHAUSTED');
+};
+const kotaBekleme = (e: unknown, varsayilanMs: number): number => {
+    const m = String(e);
+    const r = m.match(/retryDelay"?\s*:\s*"?(\d+(?:\.\d+)?)s/) || m.match(/retry in (\d+(?:\.\d+)?)\s*s/i);
+    const sn = r ? parseFloat(r[1]) : NaN;
+    const ms = Number.isFinite(sn) ? Math.ceil(sn * 1000) + 1000 : varsayilanMs;
+    return Math.min(Math.max(ms, 3000), 65000);
+};
+const KOTA_DENEME = 5;
+
 const generateContentWithRetry = async (params: any, retries = 3, delay = 5000): Promise<any> => {
     let lastError: any = new Error("Unknown error in generateContentWithRetry");
     const primaryModel = params.model;
     let currentDelay = delay;
 
-    // Stage 1: Try Primary Model
+    // Stage 1: Try Primary Model (kota hatasında önerilen bekleme ile KOTA_DENEME kez)
+    let kotaDenemesi = 0;
     for (let i = 0; i < retries; i++) {
         try {
-            return await ai.models.generateContent(params);
+            return await sinirli(() => ai.models.generateContent(params));
         } catch (e: any) {
             lastError = e;
+            if (kotaHatasi(e) && kotaDenemesi < KOTA_DENEME) {
+                kotaDenemesi++;
+                const bekle = kotaBekleme(e, 20000);
+                console.warn(`Gemini kota sınırı (${primaryModel}); ${Math.round(bekle / 1000)} sn sonra yeniden denenecek (${kotaDenemesi}/${KOTA_DENEME}).`);
+                await new Promise(resolve => setTimeout(resolve, bekle));
+                i--;
+                continue;
+            }
             const errorString = e.toString();
             const isRetryable = errorString.includes('503') || errorString.includes('overloaded') || errorString.includes('500') || errorString.includes('429') || errorString.includes('RESOURCE_EXHAUSTED') || errorString.includes('fetch');
             
@@ -98,7 +139,7 @@ const generateContentWithRetry = async (params: any, retries = 3, delay = 5000):
 
         for (let i = 0; i < retries; i++) {
             try {
-                return await ai.models.generateContent(fallbackParams);
+                return await sinirli(() => ai.models.generateContent(fallbackParams));
             } catch (e: any) {
                 lastError = e;
                 const errorString = e.toString();
@@ -126,7 +167,7 @@ const generateContentWithRetry = async (params: any, retries = 3, delay = 5000):
              
              for (let i = 0; i < retries; i++) {
                  try {
-                     return await ai.models.generateContent(finalFallbackParams);
+                     return await sinirli(() => ai.models.generateContent(finalFallbackParams));
                  } catch (e: any) {
                      lastError = e;
                      if (i < retries - 1) await new Promise(resolve => setTimeout(resolve, currentDelay));
