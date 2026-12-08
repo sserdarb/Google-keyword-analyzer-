@@ -2,10 +2,9 @@ services:
   keyword-analyzer:
     build:
       context: .
-      args:
-        GEMINI_API_KEY: ${GEMINI_API_KEY}
     image: ppg-keyword-analyzer:local
     container_name: ppg-keyword-analyzer
+    env_file: .env
     restart: always
     networks: [coolify]
     labels:

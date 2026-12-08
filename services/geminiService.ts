@@ -21,9 +21,13 @@ import {
     contentCalendarSchema,
 } from './schemas';
 
-// As per guidelines, the API key must come from process.env.API_KEY.
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY! });
-const model = 'gemini-2.5-pro';
+// Gemini anahtarı tarayıcıya gömülmez: istekler aynı kökenli nginx vekilinden
+// geçer; vekil PPG toolbox oturumunu doğrular ve anahtarı sunucuda ekler.
+const ai = new GoogleGenAI({
+    apiKey: 'sunucu-vekili',
+    httpOptions: { baseUrl: `${window.location.origin}/toolbox/keyword-analyzer/gemini/` },
+});
+const model = 'gemini-2.5-flash';
 const modelFlash = 'gemini-2.5-flash';
 const modelLite = 'gemini-flash-lite-latest';
 
