@@ -1015,3 +1015,46 @@ export const generateContentCalendar = async (contentStrategy: ContentStrategy, 
     }
     return result.calendar;
 };
+
+// Netleştirme sorularını analiz edilen web sitesinin metnine dayanarak yanıtlar.
+// Sitede karşılığı olmayan sorularda makul bir varsayım yazılır ve bu açıkça belirtilir.
+export const answerQuestionsFromWebsite = async (
+    questions: string[],
+    pages: { url: string; metin: string }[],
+    userInput: UserInput,
+): Promise<string[]> => {
+    if (questions.length === 0) return [];
+    const siteMetni = pages
+        .map(p => `### ${p.url}\n${p.metin}`)
+        .join('\n\n')
+        .slice(0, 40000);
+    const kaynak = siteMetni
+        ? `WEBSITE CONTENT (from ${userInput.url}):\n"""\n${siteMetni}\n"""`
+        : `The website ${userInput.url} could not be read. Use only well-known public facts about this business; otherwise give a clearly marked assumption.`;
+    const prompt = `You are filling in a short marketing questionnaire on behalf of the owner of the website ${userInput.url} (analyzed keyword: "${userInput.keyword}"; target markets: ${userInput.targetMarkets?.join(', ') || 'not specified'}).
+
+${kaynak}
+
+Answer each question below in ${userInput.language}, in 1-3 concise, concrete sentences, based on the website content (facilities, concept, location, guest types, room types, prices, awards, etc.). Do not invent facts. If the website does not cover a question, give a reasonable, typical answer for this kind of business and start that answer with "(assumption)" translated into ${userInput.language}.
+
+Return JSON {"answers": [...]} with exactly ${questions.length} strings, in the same order as the questions.
+
+QUESTIONS:
+${questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`;
+
+    const response = await generateContentWithRetry({
+        model: modelFlash,
+        contents: prompt,
+        config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: { answers: { type: Type.ARRAY, items: { type: Type.STRING } } },
+                required: ['answers'],
+            },
+        },
+    });
+    const result = parseJsonResponse<{ answers: string[] }>(response.text);
+    const answers = Array.isArray(result?.answers) ? result!.answers : [];
+    return questions.map((_, i) => (typeof answers[i] === 'string' ? answers[i] : ''));
+};

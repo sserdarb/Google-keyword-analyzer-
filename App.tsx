@@ -1,5 +1,6 @@
 
 // FIX: Implement the main App component to manage state and render views.
+import { fetchSiteText, type SiteSayfasi } from './services/siteService';
 import React, { useState, useEffect } from 'react';
 import WelcomeScreen from './components/WelcomeScreen';
 import Questionnaire from './components/Questionnaire';
@@ -15,7 +16,7 @@ import MyReportsPage from './pages/MyReportsPage';
 import CampaignOptimizerPage from './pages/CampaignOptimizerPage';
 import ErrorDisplay from './components/ErrorDisplay';
 // FIX: Imported `generateClarifyingQuestions` to resolve usage error.
-import { generateInitialReport, generateSeoAnalysis, generateKeywordAnalysis, normalizeReportData, generateClarifyingQuestions, generateGoogleAdsStrategy, generateSocialMediaCampaign, generateRoiForecast, generateAdvancedAdsStrategy, generateMarketingPlan, generateTrendsAnalysis, generateBrandAnalysis, generateStrategicRecommendations, generateContentStrategy, generateCustomerJourney } from './services/geminiService';
+import { generateInitialReport, generateSeoAnalysis, generateKeywordAnalysis, normalizeReportData, generateClarifyingQuestions, answerQuestionsFromWebsite, generateGoogleAdsStrategy, generateSocialMediaCampaign, generateRoiForecast, generateAdvancedAdsStrategy, generateMarketingPlan, generateTrendsAnalysis, generateBrandAnalysis, generateStrategicRecommendations, generateContentStrategy, generateCustomerJourney } from './services/geminiService';
 import * as authService from './services/authService';
 import type { UserInput, ReportData, QueryHistoryItem, SavedReport, User, SeoAnalysis, SavedHtmlReport, GoogleAdsStrategy, SocialMediaCampaign, RoiForecast, AdvancedAdsStrategy, SocialConnections, SocialPlatform, ApiSettings, GoogleApiConnections, TrendTimeRange } from './types';
 import { useTranslations } from './hooks/useTranslations';
@@ -563,7 +564,7 @@ const App: React.FC = () => {
     const renderContent = () => {
         switch (appState) {
             case 'welcome': return <WelcomeScreen onSubmit={handleWelcomeSubmit} />;
-            case 'questionnaire': return <Questionnaire questions={clarifyingQuestions} onSubmit={handleQuestionnaireSubmit} />;
+            case 'questionnaire': return <Questionnaire questions={clarifyingQuestions} onSubmit={handleQuestionnaireSubmit} siteUrl={userInput?.url || undefined} onAutoFill={userInput?.url ? async () => { let sayfalar: SiteSayfasi[] = []; try { sayfalar = await fetchSiteText(userInput.url); } catch (e) { console.warn('Site okunamadi:', e); } return answerQuestionsFromWebsite(clarifyingQuestions, sayfalar, userInput); } : undefined} />;
             case 'loading': return <LoadingSpinner />;
             case 'report': 
                 return userInput ? (
