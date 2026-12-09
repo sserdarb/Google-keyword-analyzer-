@@ -21,9 +21,13 @@ import {
     contentCalendarSchema,
 } from './schemas';
 
-// As per guidelines, the API key must come from process.env.API_KEY.
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY! });
-const model = 'gemini-2.5-pro';
+// Gemini anahtarı tarayıcıya gömülmez: istekler aynı kökenli nginx vekilinden
+// geçer; vekil PPG toolbox oturumunu doğrular ve anahtarı sunucuda ekler.
+const ai = new GoogleGenAI({
+    apiKey: 'sunucu-vekili',
+    httpOptions: { baseUrl: `${window.location.origin}/toolbox/keyword-analyzer/gemini/` },
+});
+const model = 'gemini-2.5-flash';
 const modelFlash = 'gemini-2.5-flash';
 const modelLite = 'gemini-flash-lite-latest';
 
@@ -52,17 +56,58 @@ const parseJsonResponse = <T>(responseText: string | undefined): T | null => {
     }
 };
 
+// Kota koruması: aynı anda en fazla 2 Gemini çağrısı (rapor adımları paralel
+// tetiklendiğinde dakikalık kota patlamasın). 429'da Google'ın bildirdiği
+// bekleme süresine uyulur.
+const AZAMI_ESZAMANLI = 2;
+let etkinCagri = 0;
+const bekleyenler: Array<() => void> = [];
+const sinirli = async <T>(is: () => Promise<T>): Promise<T> => {
+    if (etkinCagri >= AZAMI_ESZAMANLI) {
+        await new Promise<void>(coz => bekleyenler.push(coz));
+    }
+    etkinCagri++;
+    try {
+        return await is();
+    } finally {
+        etkinCagri--;
+        const sonraki = bekleyenler.shift();
+        if (sonraki) sonraki();
+    }
+};
+const kotaHatasi = (e: unknown): boolean => {
+    const m = String(e);
+    return m.includes('429') || m.includes('RESOURCE_EXHAUSTED');
+};
+const kotaBekleme = (e: unknown, varsayilanMs: number): number => {
+    const m = String(e);
+    const r = m.match(/retryDelay"?\s*:\s*"?(\d+(?:\.\d+)?)s/) || m.match(/retry in (\d+(?:\.\d+)?)\s*s/i);
+    const sn = r ? parseFloat(r[1]) : NaN;
+    const ms = Number.isFinite(sn) ? Math.ceil(sn * 1000) + 1000 : varsayilanMs;
+    return Math.min(Math.max(ms, 3000), 65000);
+};
+const KOTA_DENEME = 5;
+
 const generateContentWithRetry = async (params: any, retries = 3, delay = 5000): Promise<any> => {
     let lastError: any = new Error("Unknown error in generateContentWithRetry");
     const primaryModel = params.model;
     let currentDelay = delay;
 
-    // Stage 1: Try Primary Model
+    // Stage 1: Try Primary Model (kota hatasında önerilen bekleme ile KOTA_DENEME kez)
+    let kotaDenemesi = 0;
     for (let i = 0; i < retries; i++) {
         try {
-            return await ai.models.generateContent(params);
+            return await sinirli(() => ai.models.generateContent(params));
         } catch (e: any) {
             lastError = e;
+            if (kotaHatasi(e) && kotaDenemesi < KOTA_DENEME) {
+                kotaDenemesi++;
+                const bekle = kotaBekleme(e, 20000);
+                console.warn(`Gemini kota sınırı (${primaryModel}); ${Math.round(bekle / 1000)} sn sonra yeniden denenecek (${kotaDenemesi}/${KOTA_DENEME}).`);
+                await new Promise(resolve => setTimeout(resolve, bekle));
+                i--;
+                continue;
+            }
             const errorString = e.toString();
             const isRetryable = errorString.includes('503') || errorString.includes('overloaded') || errorString.includes('500') || errorString.includes('429') || errorString.includes('RESOURCE_EXHAUSTED') || errorString.includes('fetch');
             
@@ -94,7 +139,7 @@ const generateContentWithRetry = async (params: any, retries = 3, delay = 5000):
 
         for (let i = 0; i < retries; i++) {
             try {
-                return await ai.models.generateContent(fallbackParams);
+                return await sinirli(() => ai.models.generateContent(fallbackParams));
             } catch (e: any) {
                 lastError = e;
                 const errorString = e.toString();
@@ -122,7 +167,7 @@ const generateContentWithRetry = async (params: any, retries = 3, delay = 5000):
              
              for (let i = 0; i < retries; i++) {
                  try {
-                     return await ai.models.generateContent(finalFallbackParams);
+                     return await sinirli(() => ai.models.generateContent(finalFallbackParams));
                  } catch (e: any) {
                      lastError = e;
                      if (i < retries - 1) await new Promise(resolve => setTimeout(resolve, currentDelay));
@@ -1010,4 +1055,47 @@ export const generateContentCalendar = async (contentStrategy: ContentStrategy, 
         throw new Error("Could not generate content calendar.");
     }
     return result.calendar;
+};
+
+// Netleştirme sorularını analiz edilen web sitesinin metnine dayanarak yanıtlar.
+// Sitede karşılığı olmayan sorularda makul bir varsayım yazılır ve bu açıkça belirtilir.
+export const answerQuestionsFromWebsite = async (
+    questions: string[],
+    pages: { url: string; metin: string }[],
+    userInput: UserInput,
+): Promise<string[]> => {
+    if (questions.length === 0) return [];
+    const siteMetni = pages
+        .map(p => `### ${p.url}\n${p.metin}`)
+        .join('\n\n')
+        .slice(0, 40000);
+    const kaynak = siteMetni
+        ? `WEBSITE CONTENT (from ${userInput.url}):\n"""\n${siteMetni}\n"""`
+        : `The website ${userInput.url} could not be read. Use only well-known public facts about this business; otherwise give a clearly marked assumption.`;
+    const prompt = `You are filling in a short marketing questionnaire on behalf of the owner of the website ${userInput.url} (analyzed keyword: "${userInput.keyword}"; target markets: ${userInput.targetMarkets?.join(', ') || 'not specified'}).
+
+${kaynak}
+
+Answer each question below in ${userInput.language}, in 1-3 concise, concrete sentences, based on the website content (facilities, concept, location, guest types, room types, prices, awards, etc.). Do not invent facts. If the website does not cover a question, give a reasonable, typical answer for this kind of business and start that answer with "(assumption)" translated into ${userInput.language}.
+
+Return JSON {"answers": [...]} with exactly ${questions.length} strings, in the same order as the questions.
+
+QUESTIONS:
+${questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`;
+
+    const response = await generateContentWithRetry({
+        model: modelFlash,
+        contents: prompt,
+        config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: { answers: { type: Type.ARRAY, items: { type: Type.STRING } } },
+                required: ['answers'],
+            },
+        },
+    });
+    const result = parseJsonResponse<{ answers: string[] }>(response.text);
+    const answers = Array.isArray(result?.answers) ? result!.answers : [];
+    return questions.map((_, i) => (typeof answers[i] === 'string' ? answers[i] : ''));
 };

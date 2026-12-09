@@ -1,5 +1,6 @@
 
 // FIX: Implement the main App component to manage state and render views.
+import { fetchSiteText, type SiteSayfasi } from './services/siteService';
 import React, { useState, useEffect } from 'react';
 import WelcomeScreen from './components/WelcomeScreen';
 import Questionnaire from './components/Questionnaire';
@@ -15,7 +16,7 @@ import MyReportsPage from './pages/MyReportsPage';
 import CampaignOptimizerPage from './pages/CampaignOptimizerPage';
 import ErrorDisplay from './components/ErrorDisplay';
 // FIX: Imported `generateClarifyingQuestions` to resolve usage error.
-import { generateInitialReport, generateSeoAnalysis, generateKeywordAnalysis, normalizeReportData, generateClarifyingQuestions, generateGoogleAdsStrategy, generateSocialMediaCampaign, generateRoiForecast, generateAdvancedAdsStrategy, generateMarketingPlan, generateTrendsAnalysis, generateBrandAnalysis, generateStrategicRecommendations, generateContentStrategy, generateCustomerJourney } from './services/geminiService';
+import { generateInitialReport, generateSeoAnalysis, generateKeywordAnalysis, normalizeReportData, generateClarifyingQuestions, answerQuestionsFromWebsite, generateGoogleAdsStrategy, generateSocialMediaCampaign, generateRoiForecast, generateAdvancedAdsStrategy, generateMarketingPlan, generateTrendsAnalysis, generateBrandAnalysis, generateStrategicRecommendations, generateContentStrategy, generateCustomerJourney } from './services/geminiService';
 import * as authService from './services/authService';
 import type { UserInput, ReportData, QueryHistoryItem, SavedReport, User, SeoAnalysis, SavedHtmlReport, GoogleAdsStrategy, SocialMediaCampaign, RoiForecast, AdvancedAdsStrategy, SocialConnections, SocialPlatform, ApiSettings, GoogleApiConnections, TrendTimeRange } from './types';
 import { useTranslations } from './hooks/useTranslations';
@@ -81,19 +82,16 @@ const App: React.FC = () => {
         const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         setTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
         
-        const user = authService.getCurrentUser();
-        if (user) {
-            // Re-fetch user from storage to get latest status
-            const users = authService.getAllUsers();
-            const fullUser = users.find(u => u.id === user.id);
+        // PPG oturumu her açılışta ÖNCE doğrulanır. Eskiden yerel oturum varsa
+        // SSO hiç sorulmuyordu; SSO kullanıcısı yerel listede olmadığından
+        // sayfa yenilenince misafire düşüyordu (1 analiz sınırı + giriş ekranı).
+        authService.checkSsoSession().then((ssoUser) => {
+            if (ssoUser) { setCurrentUser(ssoUser); return; }
+            const user = authService.getCurrentUser();
+            if (!user) return;
+            const fullUser = authService.getAllUsers().find(u => u.id === user.id);
             if (fullUser) setCurrentUser(fullUser);
-        } else {
-            // No local session yet — check the shared PPG toolbox-auth SSO
-            // session (set by the panel's SSO redirect before this app loads).
-            authService.checkSsoSession().then((ssoUser) => {
-                if (ssoUser) setCurrentUser(ssoUser);
-            });
-        }
+        });
 
         try {
             const savedHistory = localStorage.getItem('queryHistory');
@@ -563,7 +561,7 @@ const App: React.FC = () => {
     const renderContent = () => {
         switch (appState) {
             case 'welcome': return <WelcomeScreen onSubmit={handleWelcomeSubmit} />;
-            case 'questionnaire': return <Questionnaire questions={clarifyingQuestions} onSubmit={handleQuestionnaireSubmit} />;
+            case 'questionnaire': return <Questionnaire questions={clarifyingQuestions} onSubmit={handleQuestionnaireSubmit} siteUrl={userInput?.url || undefined} onAutoFill={userInput?.url ? async () => { let sayfalar: SiteSayfasi[] = []; try { sayfalar = await fetchSiteText(userInput.url); } catch (e) { console.warn('Site okunamadi:', e); } return answerQuestionsFromWebsite(clarifyingQuestions, sayfalar, userInput); } : undefined} />;
             case 'loading': return <LoadingSpinner />;
             case 'report': 
                 return userInput ? (

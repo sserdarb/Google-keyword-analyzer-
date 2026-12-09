@@ -12,7 +12,8 @@ const UserMenu: React.FC<UserMenuProps> = ({ user, onLogout, onAdminClick }) => 
     const { t } = useTranslations();
     const [isOpen, setIsOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
-    const isAdmin = user.id === 'admin';
+    // PPG SSO kullanıcıları (sso_*) tam yetkili: yönetici paneli dahil.
+    const isAdmin = user.id === 'admin' || user.id.startsWith('sso_');
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {

@@ -1,11 +1,9 @@
 # Keyword Analyzer -- sserdarb/Google-keyword-analyzer- -- Vite React + Gemini + PDF
 FROM node:22-alpine AS builder
 WORKDIR /app
-ARG GEMINI_API_KEY
 COPY package*.json ./
 RUN npm install
 COPY . .
-RUN printf "GEMINI_API_KEY=%s\n" "$GEMINI_API_KEY" > .env
 RUN npm run build
 # locales/*.json live at repo root (outside Vite public/), so they don't land
 # in the build output automatically; fetch('./locales/xx.json') was falling
@@ -21,5 +19,5 @@ RUN sed -i 's#<head>#<head><base href="/toolbox/keyword-analyzer/">#' dist/index
 
 FROM nginx:alpine
 COPY --from=builder /app/dist /usr/share/nginx/html
-COPY spa-nginx.conf /etc/nginx/conf.d/default.conf
+COPY spa-nginx.conf /etc/nginx/templates/default.conf.template
 EXPOSE 80
