@@ -82,19 +82,16 @@ const App: React.FC = () => {
         const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         setTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
         
-        const user = authService.getCurrentUser();
-        if (user) {
-            // Re-fetch user from storage to get latest status
-            const users = authService.getAllUsers();
-            const fullUser = users.find(u => u.id === user.id);
+        // PPG oturumu her açılışta ÖNCE doğrulanır. Eskiden yerel oturum varsa
+        // SSO hiç sorulmuyordu; SSO kullanıcısı yerel listede olmadığından
+        // sayfa yenilenince misafire düşüyordu (1 analiz sınırı + giriş ekranı).
+        authService.checkSsoSession().then((ssoUser) => {
+            if (ssoUser) { setCurrentUser(ssoUser); return; }
+            const user = authService.getCurrentUser();
+            if (!user) return;
+            const fullUser = authService.getAllUsers().find(u => u.id === user.id);
             if (fullUser) setCurrentUser(fullUser);
-        } else {
-            // No local session yet — check the shared PPG toolbox-auth SSO
-            // session (set by the panel's SSO redirect before this app loads).
-            authService.checkSsoSession().then((ssoUser) => {
-                if (ssoUser) setCurrentUser(ssoUser);
-            });
-        }
+        });
 
         try {
             const savedHistory = localStorage.getItem('queryHistory');
